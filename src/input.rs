@@ -38,6 +38,13 @@ pub fn handle_key(app: &mut App, key: KeyEvent, now: Instant) -> bool {
         }
         return !app.quit;
     }
+    if app.audio_menu.is_some() {
+        app.audio_key(match key.code {
+            KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
+            other => other,
+        });
+        return true;
+    }
     if let Some(typed) = app.editing_phone_password.as_mut() {
         match key.code {
             KeyCode::Enter => app.finish_phone_password_edit(),
@@ -131,7 +138,7 @@ fn lobby_key(app: &mut App, code: KeyCode) {
         KeyCode::Char('e') => app.toggle_phone_mode(),
         KeyCode::Char('x') => app.drop_phone("O PC desconectou o celular."),
         KeyCode::Char('u') => app.ask_update(),
-        KeyCode::Char('m') => app.toggle_music(),
+        KeyCode::Char('m') => app.audio_menu = Some(0),
         KeyCode::Char('p') => app.ask_stop_selected(),
         KeyCode::Char('r') => app.start_world_rename(),
         KeyCode::Char('a') | KeyCode::Delete => app.ask_delete_world(),
@@ -258,7 +265,7 @@ fn playing_key(app: &mut App, code: KeyCode, now: Instant) {
                 app.start_name_edit();
             }
             KeyCode::Char('b') => app.toggle_notifications(),
-            KeyCode::Char('m') => app.toggle_music(),
+            KeyCode::Char('m') => app.audio_menu = Some(0),
             KeyCode::Char('c') => {
                 game.overlay = Overlay::None;
                 app.start_phone_password_edit();

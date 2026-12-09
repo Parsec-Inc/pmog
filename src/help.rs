@@ -541,7 +541,7 @@ fn social() -> Vec<Line<'static>> {
         ]
         .map(bullet),
     );
-    lines.extend([gap(), title("Música")]);
-    lines.push(bullet("Liga e desliga com M na tela inicial ou no painel do servidor (S). No Linux precisa do pacat ou do aplay."));
+    lines.extend([gap(), title("Música e efeitos")]);
+    lines.push(bullet("Tela de áudio com M, na tela inicial ou no painel do servidor (S): volume da música e dos efeitos (← →) e mudo (Espaço), cada um separado. A escolha fica salva. No Linux precisa do pacat ou do aplay."));
     lines
 }

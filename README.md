@@ -166,7 +166,7 @@ Para criar uma DLC nova, veja [docs/dlc.md](docs/dlc.md).
 - **Chat (`T`)**: geral, privado, grupos e canal do clã, com histórico no servidor e mensagens entregues a quem estava offline.
 - **Clãs (`G`)**: tag única ao lado do nome, convites, liderança e ranking por MP total. Membros do mesmo clã não se mogam nem apostam entre si.
 - **Notificações**: só com o terminal fora de foco, agrupadas. Liga e desliga com `B` no painel do servidor.
-- **Música**: trilha própria por tela, com transição suave. Liga e desliga com `M` na tela inicial ou no painel do servidor. No Linux precisa do `pacat` (pulseaudio-utils) ou do `aplay` (alsa-utils).
+- **Música e efeitos**: trilha própria por tela, com transição suave, e efeitos sonoros para mogar, duelar, comprar e navegar. Volume e mudo de cada um na tela de áudio (`M`, na tela inicial ou no painel do servidor). No Linux precisa do `pacat` (pulseaudio-utils) ou do `aplay` (alsa-utils).
 
 </details>
 

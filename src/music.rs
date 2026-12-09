@@ -2,16 +2,63 @@
 
 use std::f32::consts::FRAC_PI_2;
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use lewton::inside_ogg::OggStreamReader;
+use serde::{Deserialize, Serialize};
 
 use crate::app::{App, Screen};
-use crate::constants::music::{CHANNELS, FADE, FADE_OUT, RATE, VOLUME};
+use crate::constants::music::{CHANNELS, FADE, FADE_OUT, RATE, SFX_VOICES, SFX_VOLUME, VOLUME, VOLUME_STEP};
 use crate::duel::{Minigame, Phase};
 use crate::game::{Category, Overlay};
+use crate::sfx::{self, Sfx};
+
+/// Volume and mute of one kind of sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Level {
+    /// 0 to 100.
+    pub volume: u8,
+    pub muted: bool,
+}
+
+impl Default for Level {
+    fn default() -> Level {
+        Level { volume: 100, muted: false }
+    }
+}
+
+impl Level {
+    /// What is actually heard: 0 when muted.
+    pub fn heard(self) -> u8 {
+        if self.muted { 0 } else { self.volume }
+    }
+
+    /// Moves the volume by `steps` presses; any change unmutes.
+    pub fn step(&mut self, steps: i8) {
+        let volume = (i16::from(self.volume) + i16::from(steps) * i16::from(VOLUME_STEP)).clamp(0, 100) as u8;
+        if volume != self.volume {
+            self.muted = false;
+        }
+        self.volume = volume;
+    }
+}
+
+/// Settings of the audio screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Audio {
+    pub music: Level,
+    pub sfx: Level,
+}
+
+/// Perceived loudness grows slower than the slider: squaring feels even.
+fn gain(heard: u8) -> f32 {
+    let x = f32::from(heard) / 100.0;
+    x * x
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Track {
@@ -102,11 +149,31 @@ struct Mixer {
     voices: [Voice; FILES.len()],
     channel: u16,
     target: u8,
+    /// Heard volume of the music and of the effects, 0 to 100.
+    gains: Arc<[AtomicU8; 2]>,
+    /// Effects asked for and not yet started.
+    cues: Arc<Mutex<Vec<Sfx>>>,
+    /// Decoded effects, mono, in the order of `Sfx`.
+    sounds: Vec<Vec<f32>>,
+    /// Effects playing: which one and where it is.
+    playing: Vec<(usize, usize)>,
+    music_gain: f32,
+    sfx_gain: f32,
+}
+
+fn decode(file: &'static [u8]) -> Vec<f32> {
+    let Ok(mut reader) = OggStreamReader::new(Cursor::new(file)) else { return Vec::new() };
+    let mut samples = Vec::new();
+    while let Ok(Some(packet)) = reader.read_dec_packet_itl() {
+        samples.extend(packet.into_iter().map(|s| f32::from(s) / 32768.0));
+    }
+    samples
 }
 
 impl Mixer {
-    fn new(wanted: Arc<AtomicU8>) -> Mixer {
-        Mixer { wanted, voices: Default::default(), channel: 0, target: SILENCE }
+    fn new(wanted: Arc<AtomicU8>, cues: Arc<Mutex<Vec<Sfx>>>, gains: Arc<[AtomicU8; 2]>) -> Mixer {
+        let sounds = sfx::FILES.iter().map(|f| decode(f)).collect();
+        Mixer { wanted, voices: Default::default(), channel: 0, target: SILENCE, gains, cues, sounds, playing: Vec::new(), music_gain: 1.0, sfx_gain: 1.0 }
     }
 }
 
@@ -116,6 +183,16 @@ impl Iterator for Mixer {
     fn next(&mut self) -> Option<f32> {
         if self.channel == 0 {
             self.target = self.wanted.load(Ordering::Relaxed);
+            self.music_gain = gain(self.gains[0].load(Ordering::Relaxed));
+            self.sfx_gain = gain(self.gains[1].load(Ordering::Relaxed));
+            // try_lock: the audio thread never waits for the game thread.
+            if let Ok(mut cues) = self.cues.try_lock() {
+                for cue in cues.drain(..) {
+                    if self.playing.len() < SFX_VOICES {
+                        self.playing.push((cue as usize, 0));
+                    }
+                }
+            }
         }
         let fade = if self.target == QUIT { FADE_OUT } else { FADE };
         let step = 1.0 / (fade.as_secs_f32() * RATE as f32);
@@ -136,25 +213,54 @@ impl Iterator for Mixer {
                 *voice = Voice::default();
             }
         }
-        if self.target == QUIT && !audible && self.channel == 0 {
+        let mut effects = 0.0;
+        for (id, at) in &self.playing {
+            effects += self.sounds[*id].get(*at).copied().unwrap_or(0.0);
+        }
+        if self.channel == CHANNELS - 1 {
+            for (_, at) in &mut self.playing {
+                *at += 1;
+            }
+            let sounds = &self.sounds;
+            self.playing.retain(|(id, at)| *at < sounds[*id].len());
+        }
+        if self.target == QUIT && !audible && self.playing.is_empty() && self.channel == 0 {
             return None;
         }
         self.channel = (self.channel + 1) % CHANNELS;
-        Some((mix * VOLUME).clamp(-1.0, 1.0))
+        Some((mix * VOLUME * self.music_gain + effects * SFX_VOLUME * self.sfx_gain).clamp(-1.0, 1.0))
     }
 }
 
 /// The running soundtrack. Without an audio device the game just stays silent.
 pub struct Music {
     wanted: Arc<AtomicU8>,
+    cues: Arc<Mutex<Vec<Sfx>>>,
+    gains: Arc<[AtomicU8; 2]>,
     output: Option<output::Output>,
 }
 
 impl Music {
     pub fn start() -> Music {
         let wanted = Arc::new(AtomicU8::new(SILENCE));
-        let output = output::Output::start(Mixer::new(wanted.clone()));
-        Music { wanted, output }
+        let cues = Arc::new(Mutex::new(Vec::new()));
+        let gains = Arc::new([AtomicU8::new(100), AtomicU8::new(100)]);
+        let output = output::Output::start(Mixer::new(wanted.clone(), cues.clone(), gains.clone()));
+        Music { wanted, cues, gains, output }
+    }
+
+    pub fn set_audio(&self, audio: Audio) {
+        self.gains[0].store(audio.music.heard(), Ordering::Relaxed);
+        self.gains[1].store(audio.sfx.heard(), Ordering::Relaxed);
+    }
+
+    pub fn effect(&self, sound: Sfx) {
+        // Capped: with no player draining it (no audio device) the queue must not grow for the whole session.
+        if let Ok(mut cues) = self.cues.lock()
+            && cues.len() < SFX_VOICES
+        {
+            cues.push(sound);
+        }
     }
 
     pub fn play(&self, track: Option<Track>) {
@@ -290,6 +396,31 @@ mod tests {
     const SECOND: usize = RATE as usize * CHANNELS as usize;
 
     #[test]
+    fn levels_step_clamp_and_unmute() {
+        let mut level = Level { volume: 90, muted: true };
+        assert_eq!(level.heard(), 0);
+        level.step(1);
+        assert_eq!((level.volume, level.muted), (100, false));
+        level.step(1);
+        assert_eq!(level.volume, 100);
+        level.step(-20);
+        assert_eq!(level.volume, 0);
+    }
+
+    #[test]
+    fn gains_scale_and_silence_the_mix() {
+        let wanted = Arc::new(AtomicU8::new(Track::Mog as u8));
+        let loud = |music: u8, sfx: u8| {
+            let gains = Arc::new([AtomicU8::new(music), AtomicU8::new(sfx)]);
+            let cues = Arc::new(Mutex::new(vec![Sfx::MogPerfect1]));
+            Mixer::new(wanted.clone(), cues, gains).take(SECOND).fold(0.0f32, |m, s| m.max(s.abs()))
+        };
+        assert_eq!(loud(0, 0), 0.0);
+        assert!(loud(100, 0) > 0.0 && loud(0, 100) > 0.0);
+        assert!(loud(50, 0) < loud(100, 0) && loud(0, 50) < loud(0, 100));
+    }
+
+    #[test]
     fn every_track_decodes_in_the_expected_format() {
         for file in FILES {
             let reader = OggStreamReader::new(Cursor::new(file)).expect("ogg vorbis");
@@ -300,7 +431,7 @@ mod tests {
     #[test]
     fn mixer_crossfades_loops_and_ends_on_quit() {
         let wanted = Arc::new(AtomicU8::new(Track::Mog as u8));
-        let mut mixer = Mixer::new(wanted.clone());
+        let mut mixer = Mixer::new(wanted.clone(), Default::default(), Arc::new([AtomicU8::new(100), AtomicU8::new(100)]));
         let level = |m: &Mixer, t: Track| m.voices[t as usize].level;
         // The mog track is 30 s long: 31 s goes past the loop point.
         assert!(mixer.by_ref().take(31 * SECOND).skip(30 * SECOND).any(|s| s != 0.0));
@@ -314,6 +445,13 @@ mod tests {
         mixer.by_ref().take(SECOND).count();
         assert_eq!((level(&mixer, Track::Mog), level(&mixer, Track::Shop)), (0.0, 1.0));
         assert!(mixer.voices[Track::Mog as usize].reader.is_some(), "mog resumes where it was");
+
+        // An effect is mixed on top of the music, as long as it lasts.
+        let silent = Arc::new(AtomicU8::new(SILENCE));
+        let cues = Arc::new(Mutex::new(vec![Sfx::MogPerfect1]));
+        let mut effects = Mixer::new(silent, cues, Arc::new([AtomicU8::new(100), AtomicU8::new(100)]));
+        assert!(effects.by_ref().take(SECOND / 2).any(|s| s.abs() > 0.05), "effect is audible");
+        assert!(effects.by_ref().take(2 * SECOND).skip(SECOND).all(|s| s == 0.0), "effect ends");
 
         wanted.store(QUIT, Ordering::Relaxed);
         let tail: Vec<f32> = mixer.by_ref().take(SECOND).collect();

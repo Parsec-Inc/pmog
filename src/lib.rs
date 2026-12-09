@@ -23,6 +23,7 @@ pub mod notify;
 pub mod protocol;
 pub mod save;
 pub mod server;
+pub mod sfx;
 pub mod sprites;
 pub mod ui;
 pub mod update;
