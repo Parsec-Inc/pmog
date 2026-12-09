@@ -178,11 +178,15 @@ jobs:
           name: macos-unsigned
           path: dist/pmog-macos
 
-  # assina o binário do macOS no Linux (a chave não vai para o runner do Mac) e monta a fórmula
+  # assina o binário do macOS no Linux (a chave não vai para o runner do Mac), monta a fórmula
+  # e anexa à release já publicada: a fila de runner Mac não segura as outras plataformas
   macos-sign:
-    needs: [version, linux, macos]
+    needs: [version, linux, macos, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
       PMOG_RELEASE: ${{ needs.version.outputs.pmog_release }}
@@ -214,13 +218,13 @@ jobs:
           ./scripts/with-release-key.sh signer/release sign macos "$PMOG_RELEASE" dist/pmog-macos
           ./scripts/package.sh brew
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos
-          path: |
-            dist/pmog-macos
-            dist/pmog-macos.sig
-            dist/*.tar.gz
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -D dist
+          (cd dist && sha256sum -- pmog-macos pmog-macos.sig *.tar.gz >> SHA256SUMS)
+          gh release upload "$VERSION" -R "$GITHUB_REPOSITORY" --clobber -- dist/pmog-macos dist/pmog-macos.sig dist/*.tar.gz dist/SHA256SUMS
 
       - uses: actions/upload-artifact@v7
         with:
@@ -266,7 +270,7 @@ jobs:
           path: dist/*.msi
 
   release:
-    needs: [version, tests, linux, macos-sign, msi]
+    needs: [version, tests, linux, msi]
     if: ${{ !cancelled() && needs.tests.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -288,7 +292,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: '{linux,macos,msi,notes}'
+          pattern: '{linux,msi,notes}'
           path: ${{ runner.temp }}/dist
           merge-multiple: true
 
