@@ -1155,6 +1155,7 @@ dependencies = [
  "ed25519-dalek",
  "if-addrs",
  "lewton",
+ "libc",
  "png",
  "qrcode",
  "rand 0.8.8",

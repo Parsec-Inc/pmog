@@ -21,6 +21,9 @@ socket2 = { version = "0.6.5", features = ["all"] }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
 # No Linux a música vai por pacat/aplay: ligar o ALSA quebraria o binário estático (musl).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 
