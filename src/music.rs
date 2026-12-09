@@ -345,6 +345,10 @@ mod output {
             let done = loop {
                 match queued(&pipe) {
                     Some(n) if n > keep => {
+                        // A dead player never drains the pipe: stop waiting and let the next one try.
+                        if child.try_wait().is_ok_and(|exited| exited.is_some()) {
+                            break false;
+                        }
                         thread::sleep(Duration::from_millis(1));
                         continue;
                     }
