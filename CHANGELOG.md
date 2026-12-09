@@ -1,3 +1,10 @@
+## 0.11.1 (2026-12-09)
+
+### Fix
+
+- fall back to next audio player when the current one dies with a full pipe
+- sfx delay
+
 ## 0.11.0 (2026-12-09)
 
 ### Feat
