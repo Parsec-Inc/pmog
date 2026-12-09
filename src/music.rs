@@ -309,6 +309,8 @@ mod tests {
         let halfway: Vec<f32> = mixer.by_ref().take(SECOND / 2).collect();
         assert!(level(&mixer, Track::Mog) > 0.0 && level(&mixer, Track::Shop) > 0.0);
         assert!(halfway.iter().skip(SECOND / 4).any(|s| s.abs() > 0.01), "audible while crossfading");
+        // Both voices are decoded and summed in the same loop: the incoming one has really been playing.
+        assert!(mixer.voices[Track::Shop as usize].at > 0 && !mixer.voices[Track::Shop as usize].packet.is_empty(), "incoming track plays");
         mixer.by_ref().take(SECOND).count();
         assert_eq!((level(&mixer, Track::Mog), level(&mixer, Track::Shop)), (0.0, 1.0));
         assert!(mixer.voices[Track::Mog as usize].reader.is_some(), "mog resumes where it was");
