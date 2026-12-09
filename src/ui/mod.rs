@@ -1324,6 +1324,7 @@ fn draw_lobby(f: &mut Frame, app: &App) {
         _ => {}
     }
     hints.extend([hint("I", "conectar por endereço"), hint("N", "trocar nome"), hint("C", "senha do celular")]);
+    hints.push(hint("M", if app.music { "desligar música" } else { "ligar música" }));
     hints.push(hint("Q", "sair"));
     let footer_lines = hint_lines(&hints, full.width);
     let notice_lines = app.notice.as_ref().map(|(tone, text)| Line::styled(text.clone(), fg(tone_color(*tone)).bold()));
@@ -1563,6 +1564,8 @@ fn draw_server_panel(f: &mut Frame, app: &App) {
     lines.push(Line::raw(" N  trocar seu nome (o progresso continua o mesmo)"));
     let state = if app.notifier.enabled { "ligadas" } else { "desligadas" };
     lines.push(Line::raw(format!(" Notificações do sistema: {state} (B)")));
+    let state = if app.music { "ligada" } else { "desligada" };
+    lines.push(Line::raw(format!(" Música: {state} (M)")));
     lines.push(Line::raw(" Esc  fechar"));
     let block = Block::bordered()
         .border_type(BorderType::Double)

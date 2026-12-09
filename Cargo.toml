@@ -8,6 +8,7 @@ description = "Jogo de terminal multiplayer na rede local"
 dirs = "6"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 if-addrs = "0.15.0"
+lewton = "0.10.2"
 png = "0.18.1"
 qrcode = { version = "0.14.1", default-features = false }
 rand = "0.8"
@@ -19,10 +20,15 @@ sha2 = "0.11.1"
 socket2 = { version = "0.6.5", features = ["all"] }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
+# No Linux a música vai por pacat/aplay: ligar o ALSA quebraria o binário estático (musl).
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+
 # scripts/package.sh deb: empacota o dist/pmog-linux (musl, já assinado) do scripts/build-dist.sh.
 [package.metadata.deb]
 maintainer = "Parsec-Inc <noreply@github.com>"
 section = "games"
+recommends = "pulseaudio-utils | alsa-utils"
 priority = "optional"
 extended-description = "Jogo de terminal multiplayer na rede local. Traz o serviço pmog do firewalld e o perfil do ufw para liberar as portas, sem aplicar nada sozinho."
 assets = [

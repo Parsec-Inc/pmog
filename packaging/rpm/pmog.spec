@@ -12,6 +12,7 @@ Source1:        pmog.xml
 Source2:        ufw-pmog
 Source3:        pmog-linux.sig
 ExclusiveArch:  x86_64
+Recommends:     (/usr/bin/pacat or /usr/bin/aplay)
 
 %description
 Jogo de terminal multiplayer na rede local. Traz o serviço pmog do firewalld

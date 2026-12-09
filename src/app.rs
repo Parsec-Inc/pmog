@@ -105,6 +105,8 @@ pub struct App {
     pub settings_changed: bool,
     /// Whether the inventory panel sits under the feed.
     pub inventory_panel: bool,
+    /// Whether the soundtrack plays.
+    pub music: bool,
     /// This build's release number; updates are off when it is 0.
     pub release: u64,
     /// Newest release the player said no to, so the question is not repeated.
@@ -154,6 +156,7 @@ impl App {
             notifier: Notifier::silent(now),
             settings_changed: false,
             inventory_panel: true,
+            music: true,
             release: if update::enabled() { update::release() } else { 0 },
             update_declined: 0,
             update_job: None,
@@ -641,6 +644,11 @@ impl App {
 
     pub fn toggle_inventory_panel(&mut self) {
         self.inventory_panel = !self.inventory_panel;
+        self.settings_changed = true;
+    }
+
+    pub fn toggle_music(&mut self) {
+        self.music = !self.music;
         self.settings_changed = true;
     }
 
