@@ -1,3 +1,13 @@
+## 0.11.0 (2026-12-09)
+
+### Feat
+
+- added complete sfx
+
+### Fix
+
+- proper sound confif
+
 ## 0.10.0 (2026-12-09)
 
 ### Feat
