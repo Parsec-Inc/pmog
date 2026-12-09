@@ -6,6 +6,8 @@ pub const RATE: u32 = 48_000;
 pub const CHANNELS: u16 = 2;
 /// Crossfade between two screens' tracks.
 pub const FADE: Duration = Duration::from_millis(1200);
+/// How far ahead of the speakers the mix is written (Linux players). Bigger delays effects; smaller risks stutter.
+pub const LEAD: Duration = Duration::from_millis(20);
 /// Fade used when the game closes.
 pub const FADE_OUT: Duration = Duration::from_millis(400);
 pub const VOLUME: f32 = 0.6;

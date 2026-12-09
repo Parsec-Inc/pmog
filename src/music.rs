@@ -284,16 +284,18 @@ mod output {
     use std::process::{Command, Stdio};
     use std::sync::mpsc::{self, Receiver};
     use std::thread;
+    use std::os::fd::AsRawFd;
     use std::time::Duration;
 
     use super::Mixer;
+    use crate::constants::music::{CHANNELS, LEAD, RATE};
 
     const PLAYERS: [(&str, &[&str]); 2] = [
-        ("pacat", &["--raw", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=100"]),
-        ("aplay", &["-q", "-t", "raw", "-f", "S16_LE", "-r", "48000", "-c", "2"]),
+        ("pacat", &["--raw", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=30", "--process-time-msec=10"]),
+        ("aplay", &["-q", "-t", "raw", "-f", "S16_LE", "-r", "48000", "-c", "2", "-B", "30000"]),
     ];
-    /// 20 ms of stereo audio.
-    const CHUNK: usize = 1920;
+    /// 5 ms of stereo audio.
+    const CHUNK: usize = 480;
 
     /// Signalled when the player has drained and exited.
     pub struct Output(Receiver<()>);
@@ -317,7 +319,16 @@ mod output {
         }
     }
 
-    /// Writes the mix to the first player that takes it; a full pipe sets the pace.
+    /// Bytes written to the pipe that the player has not read yet.
+    fn queued(pipe: &std::process::ChildStdin) -> Option<usize> {
+        let mut n: libc::c_int = 0;
+        // SAFETY: FIONREAD writes one c_int through the pointer and touches nothing else.
+        (unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut n) } == 0).then_some(n as usize)
+    }
+
+    /// Writes the mix to the first player that takes it. A new chunk goes out only when the pipe is nearly empty,
+    /// so an effect never waits behind audio queued earlier. (Pacing by clock leaves a permanent backlog: the
+    /// player reads nothing until it connects to the sound server, and whatever piled up before stays queued.)
     fn play(mixer: &mut Mixer) {
         for (program, args) in PLAYERS {
             let Ok(mut child) =
@@ -327,7 +338,23 @@ mod output {
             };
             let Some(mut pipe) = child.stdin.take() else { continue };
             let mut bytes = Vec::with_capacity(CHUNK * 2);
+            // PMOG_AUDIO_LEAD_MS tunes the delay against stutter without rebuilding.
+            let lead = std::env::var("PMOG_AUDIO_LEAD_MS").ok().and_then(|v| v.parse().ok()).map_or(LEAD, Duration::from_millis);
+            let keep = (lead.as_secs_f64() * f64::from(RATE)) as usize * 2 * usize::from(CHANNELS);
+            let chunk = Duration::from_secs_f64((CHUNK / usize::from(CHANNELS)) as f64 / f64::from(RATE));
             let done = loop {
+                match queued(&pipe) {
+                    Some(n) if n > keep => {
+                        // A dead player never drains the pipe: stop waiting and let the next one try.
+                        if child.try_wait().is_ok_and(|exited| exited.is_some()) {
+                            break false;
+                        }
+                        thread::sleep(Duration::from_millis(1));
+                        continue;
+                    }
+                    Some(_) => {}
+                    None => thread::sleep(chunk), // shortcut: no FIONREAD, fall back to real-time pacing
+                }
                 bytes.clear();
                 bytes.extend(mixer.by_ref().take(CHUNK).flat_map(|s| ((s * 32767.0) as i16).to_le_bytes()));
                 if bytes.is_empty() {
