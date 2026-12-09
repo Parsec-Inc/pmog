@@ -121,9 +121,38 @@ pub fn draw(f: &mut Frame, app: &App) {
     if let Some(typed) = &app.editing_phone_password {
         draw_text_editor(f, " Senha do celular · Enter salva · Esc cancela ", &"•".repeat(typed.chars().count()));
     }
+    if let Some(row) = app.audio_menu {
+        draw_audio(f, app, row);
+    }
     if let Some(question) = app.confirm {
         draw_confirm(f, app, question);
     }
+}
+
+fn draw_audio(f: &mut Frame, app: &App, selected: usize) {
+    let area = small_popup(f.area(), 54, 9);
+    f.render_widget(Clear, area);
+    let row = |at: usize, name: &str, level: crate::music::Level| {
+        let filled = usize::from(level.volume) / 10;
+        let color = if level.muted { Color::DarkGray } else { Color::LightGreen };
+        let marker = if at == selected { "▶ " } else { "  " };
+        let tail = if level.muted { "  mudo".to_string() } else { format!("  {}%", level.volume) };
+        Line::from(vec![
+            Span::styled(format!(" {marker}{name:<9}"), if at == selected { Style::new().bold() } else { Style::new() }),
+            Span::styled(format!("{}{}", "█".repeat(filled), "░".repeat(10 - filled)), fg(color)),
+            Span::styled(tail, fg(color)),
+        ])
+    };
+    let lines = vec![
+        Line::raw(""),
+        row(0, "Música", app.audio.music),
+        Line::raw(""),
+        row(1, "Efeitos", app.audio.sfx),
+        Line::raw(""),
+        Line::from(vec![Span::raw(" "), Span::styled("↑↓", key_style()), Span::raw(" escolher  "), Span::styled("←→", key_style()), Span::raw(" volume  "), Span::styled("Espaço", key_style()), Span::raw(" mudo")]),
+    ];
+    let block = Block::bordered().border_type(BorderType::Double).border_style(fg(Color::Magenta)).title(" Áudio · Esc fecha ");
+    f.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 /// The PC's own screen: the game plus a notice while a phone has taken over.
@@ -1324,7 +1353,7 @@ fn draw_lobby(f: &mut Frame, app: &App) {
         _ => {}
     }
     hints.extend([hint("I", "conectar por endereço"), hint("N", "trocar nome"), hint("C", "senha do celular")]);
-    hints.push(hint("M", if app.music { "desligar música" } else { "ligar música" }));
+    hints.push(hint("M", "áudio"));
     hints.push(hint("Q", "sair"));
     let footer_lines = hint_lines(&hints, full.width);
     let notice_lines = app.notice.as_ref().map(|(tone, text)| Line::styled(text.clone(), fg(tone_color(*tone)).bold()));
@@ -1564,8 +1593,8 @@ fn draw_server_panel(f: &mut Frame, app: &App) {
     lines.push(Line::raw(" N  trocar seu nome (o progresso continua o mesmo)"));
     let state = if app.notifier.enabled { "ligadas" } else { "desligadas" };
     lines.push(Line::raw(format!(" Notificações do sistema: {state} (B)")));
-    let state = if app.music { "ligada" } else { "desligada" };
-    lines.push(Line::raw(format!(" Música: {state} (M)")));
+    let level = |l: crate::music::Level| if l.muted { "mudo".to_string() } else { format!("{}%", l.volume) };
+    lines.push(Line::raw(format!(" Áudio: música {} · efeitos {} (M)", level(app.audio.music), level(app.audio.sfx))));
     lines.push(Line::raw(" Esc  fechar"));
     let block = Block::bordered()
         .border_type(BorderType::Double)

@@ -13,15 +13,15 @@ pub struct Config {
     pub notifications: bool,
     /// Whether the inventory panel shows under the feed.
     pub inventory_panel: bool,
-    /// Whether the soundtrack plays.
-    pub music: bool,
+    /// Volume and mute of the music and of the effects.
+    pub audio: crate::music::Audio,
     /// Phone access password and remembered browsers.
     pub phone: crate::web::PhoneSettings,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { name: String::new(), notifications: true, inventory_panel: true, music: true, phone: Default::default() }
+        Config { name: String::new(), notifications: true, inventory_panel: true, audio: Default::default(), phone: Default::default() }
     }
 }
 

@@ -5,6 +5,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Instant;
 
+use ratatui::crossterm::event::KeyCode;
+
 use crate::connection::{Connection, Incoming, Liveness};
 use crate::discovery::{Discovery, ServerEntry};
 use crate::firewall;
@@ -105,8 +107,12 @@ pub struct App {
     pub settings_changed: bool,
     /// Whether the inventory panel sits under the feed.
     pub inventory_panel: bool,
-    /// Whether the soundtrack plays.
-    pub music: bool,
+    /// Volume and mute of the music and of the effects.
+    pub audio: crate::music::Audio,
+    /// Row selected in the audio screen while it is open: 0 music, 1 effects.
+    pub audio_menu: Option<usize>,
+    /// An effect volume changed: the game plays a sample so it can be judged by ear.
+    pub audio_preview: bool,
     /// This build's release number; updates are off when it is 0.
     pub release: u64,
     /// Newest release the player said no to, so the question is not repeated.
@@ -156,7 +162,9 @@ impl App {
             notifier: Notifier::silent(now),
             settings_changed: false,
             inventory_panel: true,
-            music: true,
+            audio: Default::default(),
+            audio_menu: None,
+            audio_preview: false,
             release: if update::enabled() { update::release() } else { 0 },
             update_declined: 0,
             update_job: None,
@@ -647,9 +655,23 @@ impl App {
         self.settings_changed = true;
     }
 
-    pub fn toggle_music(&mut self) {
-        self.music = !self.music;
+    /// Keys of the audio screen.
+    pub fn audio_key(&mut self, code: KeyCode) {
+        let Some(row) = self.audio_menu else { return };
+        let level = if row == 0 { &mut self.audio.music } else { &mut self.audio.sfx };
+        match code {
+            KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::Char('k' | 'j') => self.audio_menu = Some(1 - row),
+            KeyCode::Left | KeyCode::Char('h') => level.step(-1),
+            KeyCode::Right | KeyCode::Char('l') => level.step(1),
+            KeyCode::Enter | KeyCode::Char(' ' | 'm') => level.muted = !level.muted,
+            KeyCode::Esc | KeyCode::Char('q' | 'v') => {
+                self.audio_menu = None;
+                return;
+            }
+            _ => return,
+        }
         self.settings_changed = true;
+        self.audio_preview = row == 1;
     }
 
     /// Network in, actions out; call once per frame.

@@ -8,6 +8,7 @@ use crate::app::{App, Confirm, Screen};
 use crate::constants::music::SFX_SETTLE;
 use crate::duel::{Board, DuelView, Phase};
 use crate::avatar::Avatar;
+use crate::items::Category;
 use crate::game::{Overlay, Rank, TimingTier, Tone};
 use crate::protocol::Fx;
 
@@ -76,6 +77,7 @@ pub struct Cues {
     overlay: Option<Overlay>,
     lobby_cursor: usize,
     shop_cursor: usize,
+    inventory: (usize, Option<Category>),
     duel: Option<(Phase, u32)>,
     countdown_left: Option<u64>,
     typing: Typing,
@@ -113,7 +115,8 @@ impl Cues {
         let left_world = self.screen == Some(Screen::Playing) && app.screen == Screen::Lobby;
         if self.screen != Some(app.screen) {
             self.screen = Some(app.screen);
-            self.joined = Some(now);
+            // Only a world's first state needs time to settle; the lobby's menus sound right away.
+            self.joined = (app.screen == Screen::Playing).then_some(now);
         }
         // These come from the app, not from a world's state, so they never wait for it to settle.
         if left_world && app.notice.as_ref().is_some_and(|(tone, _)| *tone == Tone::Bad) {
@@ -207,6 +210,10 @@ impl Cues {
                 if std::mem::replace(&mut self.shop_cursor, g.shop_cursor) != g.shop_cursor && overlay == Some(Overlay::Shop) {
                     play(UiMove);
                 }
+                let inventory = (g.inventory_cursor, Some(g.inventory_tab));
+                if std::mem::replace(&mut self.inventory, inventory) != inventory && overlay == Some(Overlay::Inventory) {
+                    play(UiMove);
+                }
             }
         }
         // A warning banner only speaks when nothing else did.
@@ -283,7 +290,8 @@ impl Cues {
                 let (was_cursor, was_turn, was_picks) = std::mem::replace(&mut self.draft, (cursor, *my_turn, picks.len()));
                 if picks.len() > was_picks {
                     play(DraftPick);
-                } else if cursor != was_cursor {
+                }
+                if cursor != was_cursor {
                     play(DraftMove);
                 }
                 if *my_turn && !was_turn {
@@ -295,7 +303,8 @@ impl Cues {
                 let (was_good, was_bad) = std::mem::replace(&mut self.progress, (good, bad));
                 if bad > was_bad {
                     play(MgMiss);
-                } else if good > was_good {
+                }
+                if good > was_good {
                     play(match board {
                         Board::Photo { .. } => Shutter,
                         Board::Mewing { .. } | Board::Posture { .. } => MgTick,

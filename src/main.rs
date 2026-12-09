@@ -77,7 +77,7 @@ fn main() -> io::Result<()> {
 
     app.notifier.enabled = config.notifications;
     app.inventory_panel = config.inventory_panel;
-    app.music = config.music;
+    app.audio = config.audio;
     app.notifier.set_sink(Box::new(SystemSink::new()));
     app.remote = Some(Remote::start(WEB_PORT_START, config.phone.clone()));
     app.check_web_update(false);
@@ -108,7 +108,8 @@ fn main() -> io::Result<()> {
 
 fn run(terminal: &mut DefaultTerminal, app: &mut App, config: &mut save::Config, music: &Music, cues: &mut Cues) -> io::Result<()> {
     loop {
-        music.play(app.music.then(|| music::track_for(app)));
+        music.set_audio(app.audio);
+        music.play((app.audio.music.heard() > 0).then(|| music::track_for(app)));
         terminal.draw(|f| ui::draw_local(f, app))?;
         let wait = app.game.next_wake(Instant::now()).map_or(TICK, |w| w.min(TICK));
         if event::poll(wait)? {
@@ -126,9 +127,12 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, config: &mut save::Config,
         }
         app.step(Instant::now());
         for sound in cues.scan(app, Instant::now()) {
-            if app.music {
+            if app.audio.sfx.heard() > 0 {
                 music.effect(sound);
             }
+        }
+        if std::mem::take(&mut app.audio_preview) && app.audio.sfx.heard() > 0 {
+            music.effect(pmog::sfx::Sfx::UiMove);
         }
         if app.restart {
             return Ok(());
@@ -139,7 +143,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, config: &mut save::Config,
             config.name = app.name.clone();
             config.notifications = app.notifier.enabled;
             config.inventory_panel = app.inventory_panel;
-            config.music = app.music;
+            config.audio = app.audio;
             if let Some(remote) = &app.remote {
                 config.phone = remote.settings();
             }
