@@ -1,3 +1,14 @@
+## 0.10.0 (2026-12-09)
+
+### Feat
+
+- added ost on each screen
+
+### Fix
+
+- crossfade
+- sound crossfade and fade-out
+
 ## 0.9.0 (2026-11-23)
 
 ### Feat
