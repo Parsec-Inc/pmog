@@ -166,7 +166,7 @@ impl Drop for Music {
     fn drop(&mut self) {
         self.wanted.store(QUIT, Ordering::Relaxed);
         if let Some(output) = self.output.take() {
-            output.finish(FADE_OUT + Duration::from_millis(100));
+            output.finish(FADE_OUT + Duration::from_secs(2));
         }
     }
 }
@@ -176,7 +176,8 @@ impl Drop for Music {
 mod output {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    use std::thread::{self, JoinHandle};
+    use std::sync::mpsc::{self, Receiver};
+    use std::thread;
     use std::time::Duration;
 
     use super::Mixer;
@@ -188,16 +189,25 @@ mod output {
     /// 20 ms of stereo audio.
     const CHUNK: usize = 1920;
 
-    pub struct Output(JoinHandle<()>);
+    /// Signalled when the player has drained and exited.
+    pub struct Output(Receiver<()>);
 
     impl Output {
         pub fn start(mut mixer: Mixer) -> Option<Output> {
-            thread::Builder::new().name("music".into()).spawn(move || play(&mut mixer)).ok().map(Output)
+            let (done, finished) = mpsc::channel();
+            thread::Builder::new()
+                .name("music".into())
+                .spawn(move || {
+                    play(&mut mixer);
+                    let _ = done.send(());
+                })
+                .ok()
+                .map(|_| Output(finished))
         }
 
-        /// Waits for the player to drain the fade out.
-        pub fn finish(self, _fade: Duration) {
-            let _ = self.0.join();
+        /// Waits for the player to drain the fade out, but never longer than `limit`: a hung player must not block quitting.
+        pub fn finish(self, limit: Duration) {
+            let _ = self.0.recv_timeout(limit);
         }
     }
 
@@ -239,7 +249,7 @@ mod output {
     use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source};
 
     use super::Mixer;
-    use crate::constants::music::{CHANNELS, RATE};
+    use crate::constants::music::{CHANNELS, FADE_OUT, RATE};
 
     impl Source for Mixer {
         fn current_span_len(&self) -> Option<usize> {
@@ -266,8 +276,8 @@ mod output {
             Some(Output(sink))
         }
 
-        pub fn finish(self, fade: Duration) {
-            thread::sleep(fade);
+        pub fn finish(self, _limit: Duration) {
+            thread::sleep(FADE_OUT + Duration::from_millis(100));
             drop(self.0); // closes the device once the fade has played
         }
     }
@@ -296,13 +306,17 @@ mod tests {
         assert!(mixer.by_ref().take(31 * SECOND).skip(30 * SECOND).any(|s| s != 0.0));
 
         wanted.store(Track::Shop as u8, Ordering::Relaxed);
-        mixer.by_ref().take(SECOND / 2).count();
+        let halfway: Vec<f32> = mixer.by_ref().take(SECOND / 2).collect();
         assert!(level(&mixer, Track::Mog) > 0.0 && level(&mixer, Track::Shop) > 0.0);
+        assert!(halfway.iter().skip(SECOND / 4).any(|s| s.abs() > 0.01), "audible while crossfading");
         mixer.by_ref().take(SECOND).count();
         assert_eq!((level(&mixer, Track::Mog), level(&mixer, Track::Shop)), (0.0, 1.0));
         assert!(mixer.voices[Track::Mog as usize].reader.is_some(), "mog resumes where it was");
 
         wanted.store(QUIT, Ordering::Relaxed);
-        assert!(mixer.by_ref().take(SECOND).count() < SECOND);
+        let tail: Vec<f32> = mixer.by_ref().take(SECOND).collect();
+        let fade_samples = (FADE_OUT.as_secs_f32() * SECOND as f32) as usize;
+        assert!(tail[..SECOND / 20].iter().any(|s| s.abs() > 0.01), "fades out instead of cutting");
+        assert!(tail.len().abs_diff(fade_samples) < SECOND / 10, "ends when the fade ends: {}", tail.len());
     }
 }
