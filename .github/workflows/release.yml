@@ -144,88 +144,11 @@ jobs:
           name: srpm
           path: dist/*.src.rpm
 
-      # o assinador que o build-dist.sh compilou; o macos-sign usa sem recompilar o jogo
+      # o assinador que o build-dist.sh compilou; o macos.yml usa sem recompilar o jogo
       - uses: actions/upload-artifact@v7
         with:
           name: signer
           path: target/release/examples/release
-
-  macos:
-    needs: version
-    if: needs.version.outputs.released == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 30
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-      PMOG_RELEASE: ${{ needs.version.outputs.pmog_release }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.BASE_SHA }}
-          persist-credentials: false
-
-      - uses: ./.github/actions/release-checkout
-        with:
-          version: ${{ needs.version.outputs.version }}
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build universal
-        run: ./scripts/package.sh macos
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-unsigned
-          path: dist/pmog-macos
-
-  # assina o binário do macOS no Linux (a chave não vai para o runner do Mac) e monta a fórmula
-  macos-sign:
-    needs: [version, linux, macos]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-      PMOG_RELEASE: ${{ needs.version.outputs.pmog_release }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.BASE_SHA }}
-          persist-credentials: false
-
-      - uses: ./.github/actions/release-checkout
-        with:
-          version: ${{ needs.version.outputs.version }}
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: macos-unsigned
-          path: dist
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: signer
-          path: signer
-
-      - name: Sign and package
-        env:
-          PMOG_RELEASE_KEY: ${{ secrets.PMOG_RELEASE_KEY }}
-        run: |
-          chmod +x signer/release
-          ./scripts/with-release-key.sh signer/release sign macos "$PMOG_RELEASE" dist/pmog-macos
-          ./scripts/package.sh brew
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos
-          path: |
-            dist/pmog-macos
-            dist/pmog-macos.sig
-            dist/*.tar.gz
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: brew
-          path: dist/brew/
 
   msi:
     needs: [version, linux]
@@ -266,12 +189,13 @@ jobs:
           path: dist/*.msi
 
   release:
-    needs: [version, tests, linux, macos-sign, msi]
+    needs: [version, tests, linux, msi]
     if: ${{ !cancelled() && needs.tests.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -288,7 +212,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: '{linux,macos,msi,notes}'
+          pattern: '{linux,msi,notes}'
           path: ${{ runner.temp }}/dist
           merge-multiple: true
 
@@ -300,6 +224,13 @@ jobs:
           mv release-notes.md ..
           sha256sum -- * > SHA256SUMS
           gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --title "$VERSION" --notes-file ../release-notes.md -- *
+
+      # o macOS sai à parte (macos.yml): a fila de runner Mac não segura a release nem a próxima
+      - name: Dispatch macOS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PMOG_RELEASE: ${{ needs.version.outputs.pmog_release }}
+        run: gh workflow run macos.yml -R "$GITHUB_REPOSITORY" --ref main -f version="$VERSION" -f pmog_release="$PMOG_RELEASE" -f run_id="$GITHUB_RUN_ID"
 
   aur:
     needs: [version, release]
@@ -344,29 +275,3 @@ jobs:
           mkdir -p ~/.config
           (umask 077 && printf '%s\n' "$COPR_CONFIG" > ~/.config/copr)
           uvx copr-cli build "$COPR_PROJECT" dist/*.src.rpm
-
-  homebrew:
-    needs: [version, release, macos-sign]
-    if: ${{ vars.PUBLISH_BREW == 'true' && needs.macos-sign.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: brew
-          path: brew
-
-      # HOMEBREW_TAP_TOKEN: PAT com escrita em Parsec-Inc/homebrew-tap
-      - name: Atualiza a fórmula no tap
-        env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/Parsec-Inc/homebrew-tap.git" tap
-          mkdir -p tap/Formula
-          cp brew/pmog.rb tap/Formula/pmog.rb
-          cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/pmog.rb
-          git diff --cached --quiet || { git commit -m "pmog $VERSION" && git push; }
