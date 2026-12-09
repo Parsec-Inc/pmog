@@ -9,6 +9,7 @@ use pmog::constants::{SERVER_PORT_START, TICK, WEB_PORT_START};
 use pmog::discovery::Discovery;
 use pmog::input::handle_local_key;
 use pmog::music::{self, Music};
+use pmog::sfx::Cues;
 use pmog::server::Ports;
 use pmog::notify::SystemSink;
 use pmog::web::Remote;
@@ -93,7 +94,8 @@ fn main() -> io::Result<()> {
         panic_hook(info);
     }));
     let music = Music::start();
-    let result = run(&mut terminal, &mut app, &mut config, &music);
+    let mut cues = Cues::default();
+    let result = run(&mut terminal, &mut app, &mut config, &music, &mut cues);
     let _ = execute!(io::stdout(), DisableFocusChange);
     ratatui::restore();
     app.shutdown();
@@ -104,7 +106,7 @@ fn main() -> io::Result<()> {
     result
 }
 
-fn run(terminal: &mut DefaultTerminal, app: &mut App, config: &mut save::Config, music: &Music) -> io::Result<()> {
+fn run(terminal: &mut DefaultTerminal, app: &mut App, config: &mut save::Config, music: &Music, cues: &mut Cues) -> io::Result<()> {
     loop {
         music.play(app.music.then(|| music::track_for(app)));
         terminal.draw(|f| ui::draw_local(f, app))?;
@@ -123,6 +125,11 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, config: &mut save::Config,
             }
         }
         app.step(Instant::now());
+        for sound in cues.scan(app, Instant::now()) {
+            if app.music {
+                music.effect(sound);
+            }
+        }
         if app.restart {
             return Ok(());
         }

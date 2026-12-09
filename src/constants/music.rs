@@ -9,3 +9,9 @@ pub const FADE: Duration = Duration::from_millis(1200);
 /// Fade used when the game closes.
 pub const FADE_OUT: Duration = Duration::from_millis(400);
 pub const VOLUME: f32 = 0.6;
+/// Effects over the soundtrack.
+pub const SFX_VOLUME: f32 = 0.8;
+/// Effects playing at once; more are dropped.
+pub const SFX_VOICES: usize = 12;
+/// Cues ignored right after joining a world, while the first state arrives.
+pub const SFX_SETTLE: Duration = Duration::from_secs(2);
