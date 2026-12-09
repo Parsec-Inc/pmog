@@ -8,6 +8,7 @@ url="https://github.com/Parsec-Inc/pmog"
 license=('LicenseRef-Proprietary')
 provides=('pmog')
 conflicts=('pmog')
+optdepends=('libpulse: música (pacat)' 'alsa-utils: música (aplay), alternativa')
 source=("pmog-$pkgver::$url/releases/download/$pkgver/pmog-linux"
         "pmog-$pkgver.sig::$url/releases/download/$pkgver/pmog-linux.sig"
         "pmog.xml::$url/raw/$pkgver/packaging/linux/pmog.xml"

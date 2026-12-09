@@ -1,0 +1,308 @@
+//! Soundtrack: one looping track per screen, crossfaded when the screen changes.
+
+use std::f32::consts::FRAC_PI_2;
+use std::io::Cursor;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Duration;
+
+use lewton::inside_ogg::OggStreamReader;
+
+use crate::app::{App, Screen};
+use crate::constants::music::{CHANNELS, FADE, FADE_OUT, RATE, VOLUME};
+use crate::duel::{Minigame, Phase};
+use crate::game::{Category, Overlay};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Track {
+    Intro,
+    Mog,
+    Duel,
+    Staredown,
+    Typing,
+    Runway,
+    Shop,
+    Dlc,
+}
+
+/// In the order of `Track`. All 48 kHz stereo, cut to loop end to start.
+const FILES: [&[u8]; 8] = [
+    include_bytes!("../assets/ost/intro.ogg"),
+    include_bytes!("../assets/ost/mog.ogg"),
+    include_bytes!("../assets/ost/duel.ogg"),
+    include_bytes!("../assets/ost/staredown.ogg"),
+    include_bytes!("../assets/ost/typing.ogg"),
+    include_bytes!("../assets/ost/runway.ogg"),
+    include_bytes!("../assets/ost/shop.ogg"),
+    include_bytes!("../assets/ost/dlc.ogg"),
+];
+
+/// "Play nothing": fade everything out.
+const SILENCE: u8 = u8::MAX;
+/// Fade everything out and end the stream.
+const QUIT: u8 = u8::MAX - 1;
+
+/// The track the current screen asks for.
+pub fn track_for(app: &App) -> Track {
+    if app.screen == Screen::Lobby {
+        return Track::Intro;
+    }
+    let g = &app.game;
+    if let Some(d) = &g.duel {
+        return match d.game {
+            _ if d.phase == Phase::Draft => Track::Duel,
+            Minigame::Staredown => Track::Staredown,
+            Minigame::Typing => Track::Typing,
+            Minigame::FitCheck | Minigame::Photo => Track::Runway,
+            _ => Track::Duel,
+        };
+    }
+    match g.overlay {
+        Overlay::Shop if matches!(g.shop_category(), Category::Dlc(_)) => Track::Dlc,
+        Overlay::Shop => Track::Shop,
+        Overlay::Inventory if matches!(g.inventory_tab, Category::Dlc(_)) => Track::Dlc,
+        _ => Track::Mog,
+    }
+}
+
+#[derive(Default)]
+struct Voice {
+    reader: Option<OggStreamReader<Cursor<&'static [u8]>>>,
+    packet: Vec<i16>,
+    at: usize,
+    /// Position in the fade, 0 (silent) to 1.
+    level: f32,
+}
+
+impl Voice {
+    fn sample(&mut self, file: &'static [u8]) -> f32 {
+        let mut rewound = false;
+        while self.at >= self.packet.len() {
+            if self.reader.is_none() {
+                // A second rewind without a sample means a broken file: stay silent instead of spinning.
+                if rewound {
+                    return 0.0;
+                }
+                rewound = true;
+                self.reader = OggStreamReader::new(Cursor::new(file)).ok();
+            }
+            match self.reader.as_mut().and_then(|r| r.read_dec_packet_itl().ok().flatten()) {
+                Some(packet) => (self.packet, self.at) = (packet, 0),
+                None => self.reader = None,
+            }
+        }
+        self.at += 1;
+        f32::from(self.packet[self.at - 1]) / 32768.0
+    }
+}
+
+/// Endless interleaved stereo mix; ends only after `QUIT` has faded out.
+struct Mixer {
+    wanted: Arc<AtomicU8>,
+    voices: [Voice; FILES.len()],
+    channel: u16,
+    target: u8,
+}
+
+impl Mixer {
+    fn new(wanted: Arc<AtomicU8>) -> Mixer {
+        Mixer { wanted, voices: Default::default(), channel: 0, target: SILENCE }
+    }
+}
+
+impl Iterator for Mixer {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if self.channel == 0 {
+            self.target = self.wanted.load(Ordering::Relaxed);
+        }
+        let fade = if self.target == QUIT { FADE_OUT } else { FADE };
+        let step = 1.0 / (fade.as_secs_f32() * RATE as f32);
+        let (mut mix, mut audible) = (0.0, false);
+        for (i, voice) in self.voices.iter_mut().enumerate() {
+            let on = usize::from(self.target) == i;
+            if !on && voice.level <= 0.0 {
+                continue;
+            }
+            if self.channel == 0 {
+                voice.level = if on { (voice.level + step).min(1.0) } else { (voice.level - step).max(0.0) };
+            }
+            // Equal power, so the crossfade does not dip in the middle.
+            mix += voice.sample(FILES[i]) * (voice.level * FRAC_PI_2).sin();
+            audible = true;
+            // Lobby and mog screen resume where they were; the others start over next time.
+            if !on && voice.level <= 0.0 && i > Track::Mog as usize && self.channel == CHANNELS - 1 {
+                *voice = Voice::default();
+            }
+        }
+        if self.target == QUIT && !audible && self.channel == 0 {
+            return None;
+        }
+        self.channel = (self.channel + 1) % CHANNELS;
+        Some((mix * VOLUME).clamp(-1.0, 1.0))
+    }
+}
+
+/// The running soundtrack. Without an audio device the game just stays silent.
+pub struct Music {
+    wanted: Arc<AtomicU8>,
+    output: Option<output::Output>,
+}
+
+impl Music {
+    pub fn start() -> Music {
+        let wanted = Arc::new(AtomicU8::new(SILENCE));
+        let output = output::Output::start(Mixer::new(wanted.clone()));
+        Music { wanted, output }
+    }
+
+    pub fn play(&self, track: Option<Track>) {
+        self.wanted.store(track.map_or(SILENCE, |t| t as u8), Ordering::Relaxed);
+    }
+}
+
+impl Drop for Music {
+    fn drop(&mut self) {
+        self.wanted.store(QUIT, Ordering::Relaxed);
+        if let Some(output) = self.output.take() {
+            output.finish(FADE_OUT + Duration::from_millis(100));
+        }
+    }
+}
+
+/// Linux pipes into the system's player: linking ALSA would break the static musl binary.
+#[cfg(target_os = "linux")]
+mod output {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::thread::{self, JoinHandle};
+    use std::time::Duration;
+
+    use super::Mixer;
+
+    const PLAYERS: [(&str, &[&str]); 2] = [
+        ("pacat", &["--raw", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=100"]),
+        ("aplay", &["-q", "-t", "raw", "-f", "S16_LE", "-r", "48000", "-c", "2"]),
+    ];
+    /// 20 ms of stereo audio.
+    const CHUNK: usize = 1920;
+
+    pub struct Output(JoinHandle<()>);
+
+    impl Output {
+        pub fn start(mut mixer: Mixer) -> Option<Output> {
+            thread::Builder::new().name("music".into()).spawn(move || play(&mut mixer)).ok().map(Output)
+        }
+
+        /// Waits for the player to drain the fade out.
+        pub fn finish(self, _fade: Duration) {
+            let _ = self.0.join();
+        }
+    }
+
+    /// Writes the mix to the first player that takes it; a full pipe sets the pace.
+    fn play(mixer: &mut Mixer) {
+        for (program, args) in PLAYERS {
+            let Ok(mut child) =
+                Command::new(program).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+            else {
+                continue;
+            };
+            let Some(mut pipe) = child.stdin.take() else { continue };
+            let mut bytes = Vec::with_capacity(CHUNK * 2);
+            let done = loop {
+                bytes.clear();
+                bytes.extend(mixer.by_ref().take(CHUNK).flat_map(|s| ((s * 32767.0) as i16).to_le_bytes()));
+                if bytes.is_empty() {
+                    break true;
+                }
+                if pipe.write_all(&bytes).is_err() {
+                    break false;
+                }
+            };
+            drop(pipe);
+            let _ = child.wait();
+            if done {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod output {
+    use std::num::NonZero;
+    use std::thread;
+    use std::time::Duration;
+
+    use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source};
+
+    use super::Mixer;
+    use crate::constants::music::{CHANNELS, RATE};
+
+    impl Source for Mixer {
+        fn current_span_len(&self) -> Option<usize> {
+            None
+        }
+        fn channels(&self) -> ChannelCount {
+            NonZero::new(CHANNELS).expect("stereo")
+        }
+        fn sample_rate(&self) -> SampleRate {
+            NonZero::new(RATE).expect("non-zero rate")
+        }
+        fn total_duration(&self) -> Option<Duration> {
+            None
+        }
+    }
+
+    pub struct Output(MixerDeviceSink);
+
+    impl Output {
+        pub fn start(mixer: Mixer) -> Option<Output> {
+            let mut sink = DeviceSinkBuilder::open_default_sink().ok()?;
+            sink.log_on_drop(false);
+            sink.mixer().add(mixer);
+            Some(Output(sink))
+        }
+
+        pub fn finish(self, fade: Duration) {
+            thread::sleep(fade);
+            drop(self.0); // closes the device once the fade has played
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: usize = RATE as usize * CHANNELS as usize;
+
+    #[test]
+    fn every_track_decodes_in_the_expected_format() {
+        for file in FILES {
+            let reader = OggStreamReader::new(Cursor::new(file)).expect("ogg vorbis");
+            assert_eq!((reader.ident_hdr.audio_sample_rate, u16::from(reader.ident_hdr.audio_channels)), (RATE, CHANNELS));
+        }
+    }
+
+    #[test]
+    fn mixer_crossfades_loops_and_ends_on_quit() {
+        let wanted = Arc::new(AtomicU8::new(Track::Mog as u8));
+        let mut mixer = Mixer::new(wanted.clone());
+        let level = |m: &Mixer, t: Track| m.voices[t as usize].level;
+        // The mog track is 30 s long: 31 s goes past the loop point.
+        assert!(mixer.by_ref().take(31 * SECOND).skip(30 * SECOND).any(|s| s != 0.0));
+
+        wanted.store(Track::Shop as u8, Ordering::Relaxed);
+        mixer.by_ref().take(SECOND / 2).count();
+        assert!(level(&mixer, Track::Mog) > 0.0 && level(&mixer, Track::Shop) > 0.0);
+        mixer.by_ref().take(SECOND).count();
+        assert_eq!((level(&mixer, Track::Mog), level(&mixer, Track::Shop)), (0.0, 1.0));
+        assert!(mixer.voices[Track::Mog as usize].reader.is_some(), "mog resumes where it was");
+
+        wanted.store(QUIT, Ordering::Relaxed);
+        assert!(mixer.by_ref().take(SECOND).count() < SECOND);
+    }
+}

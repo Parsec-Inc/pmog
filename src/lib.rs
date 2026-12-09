@@ -18,6 +18,7 @@ pub mod help;
 pub mod input;
 pub mod items;
 pub mod machine_id;
+pub mod music;
 pub mod notify;
 pub mod protocol;
 pub mod save;

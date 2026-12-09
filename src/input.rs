@@ -131,6 +131,7 @@ fn lobby_key(app: &mut App, code: KeyCode) {
         KeyCode::Char('e') => app.toggle_phone_mode(),
         KeyCode::Char('x') => app.drop_phone("O PC desconectou o celular."),
         KeyCode::Char('u') => app.ask_update(),
+        KeyCode::Char('m') => app.toggle_music(),
         KeyCode::Char('p') => app.ask_stop_selected(),
         KeyCode::Char('r') => app.start_world_rename(),
         KeyCode::Char('a') | KeyCode::Delete => app.ask_delete_world(),
@@ -257,6 +258,7 @@ fn playing_key(app: &mut App, code: KeyCode, now: Instant) {
                 app.start_name_edit();
             }
             KeyCode::Char('b') => app.toggle_notifications(),
+            KeyCode::Char('m') => app.toggle_music(),
             KeyCode::Char('c') => {
                 game.overlay = Overlay::None;
                 app.start_phone_password_edit();

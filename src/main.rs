@@ -8,6 +8,7 @@ use pmog::app::App;
 use pmog::constants::{SERVER_PORT_START, TICK, WEB_PORT_START};
 use pmog::discovery::Discovery;
 use pmog::input::handle_local_key;
+use pmog::music::{self, Music};
 use pmog::server::Ports;
 use pmog::notify::SystemSink;
 use pmog::web::Remote;
@@ -75,6 +76,7 @@ fn main() -> io::Result<()> {
 
     app.notifier.enabled = config.notifications;
     app.inventory_panel = config.inventory_panel;
+    app.music = config.music;
     app.notifier.set_sink(Box::new(SystemSink::new()));
     app.remote = Some(Remote::start(WEB_PORT_START, config.phone.clone()));
     app.check_web_update(false);
@@ -90,18 +92,21 @@ fn main() -> io::Result<()> {
         let _ = execute!(io::stdout(), DisableFocusChange);
         panic_hook(info);
     }));
-    let result = run(&mut terminal, &mut app, &mut config);
+    let music = Music::start();
+    let result = run(&mut terminal, &mut app, &mut config, &music);
     let _ = execute!(io::stdout(), DisableFocusChange);
     ratatui::restore();
     app.shutdown();
+    drop(music); // fades out before the process ends or restarts
     if app.restart {
         update::restart();
     }
     result
 }
 
-fn run(terminal: &mut DefaultTerminal, app: &mut App, config: &mut save::Config) -> io::Result<()> {
+fn run(terminal: &mut DefaultTerminal, app: &mut App, config: &mut save::Config, music: &Music) -> io::Result<()> {
     loop {
+        music.play(app.music.then(|| music::track_for(app)));
         terminal.draw(|f| ui::draw_local(f, app))?;
         let wait = app.game.next_wake(Instant::now()).map_or(TICK, |w| w.min(TICK));
         if event::poll(wait)? {
@@ -127,6 +132,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App, config: &mut save::Config)
             config.name = app.name.clone();
             config.notifications = app.notifier.enabled;
             config.inventory_panel = app.inventory_panel;
+            config.music = app.music;
             if let Some(remote) = &app.remote {
                 config.phone = remote.settings();
             }

@@ -1,6 +1,7 @@
 //! Tunable numbers for networking, combat and economy.
 
 pub mod avatar;
+pub mod music;
 pub mod prison;
 
 use std::net::Ipv4Addr;
