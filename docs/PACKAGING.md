@@ -5,7 +5,7 @@ As builds saem de `scripts/build-dist.sh` (Linux e Windows, assinadas) e os paco
 
 ## Como sai uma release
 
-Os testes (`tests.yml`: clippy e `cargo test` nativos no Linux, no Windows e no macOS) rodam
+Os testes (`tests.yml`: clippy e `cargo test` nativos no Linux e no Windows) rodam
 em todo push fora da `main`; um push novo na mesma branch cancela o teste anterior.
 
 A release roda quando um PR é mergeado na `main` (`.github/workflows/release.yml`):
@@ -16,13 +16,22 @@ A release roda quando um PR é mergeado na `main` (`.github/workflows/release.ym
    Também fixa o `PMOG_RELEASE` (número do auto-update, `AAAAMMDDHHMM` em UTC).
 2. **linux**: `build-dist.sh` com a chave do secret `PMOG_RELEASE_KEY` gera `pmog-linux` e
    `pmog-windows.exe` com os `.sig`; depois `.deb`, `.rpm`, `.src.rpm` do COPR e PKGBUILD do AUR.
-3. **macos**: binário universal (Apple Silicon + Intel) no runner do Mac, sem a chave.
-4. **macos-sign**: assina o `pmog-macos` no Linux e monta o `.tar.gz` e a fórmula do Homebrew.
-5. **msi**: no runner Windows, empacota o mesmo `.exe` assinado com o WiX 3.
-6. **release**: só com os testes e o linux verdes. Dá push do commit do bump e da tag na `main`,
-   gera `SHA256SUMS` e cria a release. macOS e MSI podem falhar sem travar a release; o job linux
-   é obrigatório porque o auto-update baixa as builds dele.
-7. **aur**, **copr** e **homebrew**: só rodam com as variáveis ligadas (abaixo).
+3. **msi**: no runner Windows, empacota o mesmo `.exe` assinado com o WiX 3.
+4. **release**: só com os testes e o linux verdes. Dá push do commit do bump e da tag na `main`,
+   gera `SHA256SUMS`, cria a release e dispara o `macos.yml`. O MSI pode falhar sem travar a
+   release; o job linux é obrigatório porque o auto-update baixa as builds dele.
+5. **aur** e **copr**: só rodam com as variáveis ligadas (abaixo).
+
+O macOS sai depois, no `.github/workflows/macos.yml`, para a fila de runner Mac do GitHub não
+segurar a release nem a próxima:
+
+1. **build**: binário universal (Apple Silicon + Intel) no runner do Mac, sem a chave.
+2. **sign**: assina o `pmog-macos` no Linux com o assinador da release, monta o `.tar.gz` e a
+   fórmula do Homebrew e anexa tudo à release, refazendo as linhas do Mac no `SHA256SUMS`.
+3. **homebrew**: só com a variável ligada.
+
+Se falhar, "Re-run failed jobs" no run do `macos.yml` (ou rodar o workflow à mão com a tag, o
+`PMOG_RELEASE` e o id do run da release). Até lá, o Mac só não vê a atualização.
 
 Os nomes `pmog-linux`, `pmog-windows.exe`, `pmog-macos` e os `.sig` não levam versão: é o que o
 auto-update procura na release.
