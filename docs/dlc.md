@@ -15,7 +15,7 @@ Uma DLC é uma expansão comprada uma vez na loja. Todo o conteúdo dela (itens,
    - `DlcSlot`: timers do servidor enquanto o jogador está online (não é salvo). Preencha em `DlcSlot::new`.
 4. **Itens.** Adicione os ids em `ItemId` (`src/items.rs`), num bloco comentado com o nome da DLC, e no braço `unreachable!` de `ItemDef::category`. Devolva os `ItemDef` em `items()`, montados com `permanent(...)` e `consumable(...)`. Um deles é o item que libera a DLC (`unlock_item()`), sem efeitos e com nível máximo 1. Os outros só podem ser comprados por quem tem a DLC; a loja cria a aba sozinha.
 5. **Constantes.** Números de regra vão em `src/constants/<nome>.rs`, declarado em `src/constants/mod.rs`.
-6. **Sprites.** Coloque `png` + `json` (exportados do Aseprite como strip horizontal) em `assets/dlc/<nome>/` e devolva em `sprite()` com `sprite_asset!("dlc/<nome>/<arquivo>")`. Todo item precisa de sprite; o teste de sprites confere.
+6. **Sprites.** Desenhe o item em `art/` com `item('dlc/<nome>/<arquivo>', …)` e rode `art/render.sh`: ele gera `png` + `json` (32 px, 30 frames, strip horizontal) em `assets/dlc/<nome>/` e devolva em `sprite()` com `sprite_asset!("dlc/<nome>/<arquivo>")`. Todo item precisa de sprite; o teste de sprites confere.
 7. **Hooks.** Implemente só o que a DLC muda. Os métodos obrigatórios são `id`, `name`, `unlock_item`, `unlocks` e `items`; o resto tem padrão que não faz nada.
 
 ## Hooks disponíveis

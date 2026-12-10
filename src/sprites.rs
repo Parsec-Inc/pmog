@@ -1,6 +1,5 @@
-//! Shop item pixel art, drawn and animated in Aseprite (`assets/sprites/*.aseprite`) and
-//! exported as a horizontal PNG strip plus a JSON file with each frame's duration.
-//! Re-export after editing: File > Export Sprite Sheet, "Horizontal Strip", JSON Data (Array).
+//! Shop item pixel art (32 px, 30 frames), generated from `art/*.js` by `art/render.sh` as
+//! a horizontal PNG strip plus a JSON file with each frame's duration. Do not edit the PNGs by hand.
 
 use std::collections::HashMap;
 use std::io::Cursor;

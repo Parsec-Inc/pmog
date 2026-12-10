@@ -1,5 +1,6 @@
 //! Player avatar: a pixel-art face stacked from layers bought with MP, reacting to mogs.
-//! Layers are 25x28 RGBA PNGs in `assets/avatar/`, symmetric around the center column.
+//! Layers are 25x28 RGBA PNGs in `assets/avatar/`, generated from `art/avatar.js` by `art/render.sh`, with
+//! silhouettes symmetric around the center column.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};

@@ -1155,6 +1155,11 @@ fn anim_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
+/// Every other pixel of a sprite, for panels too small to show it whole.
+fn half_size(rows: &[Vec<Option<sprites::Rgb>>]) -> Vec<Vec<Option<sprites::Rgb>>> {
+    rows.iter().step_by(2).map(|r| r.iter().step_by(2).copied().collect()).collect()
+}
+
 /// Renders a sprite frame with half blocks: two pixels per terminal cell.
 /// Half-block lines of a pixel grid, two pixel rows per line; `dim` grays it out.
 pub(crate) fn sprite_lines(rows: &[Vec<Option<sprites::Rgb>>], dim: bool) -> Vec<Line<'static>> {
@@ -1210,9 +1215,7 @@ fn draw_item_preview(f: &mut Frame, area: Rect, g: &Game, def: &ItemDef) {
     let cost = def.cost(level);
     let heading = |t: &str| Line::styled(t.to_string(), fg(Color::Magenta).bold());
 
-    let sprite = sprite_lines(&sprites::sprite_at(def.id, anim_ms()).rows, locked);
-    let mut lines: Vec<Line> = (0..sprite.len() + 2).map(|_| Line::raw("")).collect();
-    lines.push(Line::styled(def.name, fg(Color::Yellow).bold()).centered());
+    let mut lines = vec![Line::styled(def.name, fg(Color::Yellow).bold()).centered()];
     lines.push(Line::styled(def.flavor, fg(Color::Gray).italic()).centered());
     lines.push(Line::raw(""));
 
@@ -1237,6 +1240,8 @@ fn draw_item_preview(f: &mut Frame, area: Rect, g: &Game, def: &ItemDef) {
         lines.push(price);
     }
 
+    let must_show = lines.len() as u16;
+
     if !def.consumable() && !maxed {
         let diffs = stat_diffs(&p.stats(), &p.stats_after_buying(def.id));
         if !diffs.is_empty() {
@@ -1248,6 +1253,14 @@ fn draw_item_preview(f: &mut Frame, area: Rect, g: &Game, def: &ItemDef) {
 
     let block = Block::bordered().border_type(BorderType::Double).border_style(fg(Color::Magenta));
     let inner = block.inner(area);
+    let rows = &sprites::sprite_at(def.id, anim_ms()).rows;
+    // A tall sprite is drawn at half size when it would push the price off the panel.
+    let sprite = if rows.len() > 16 && rows.len() as u16 / 2 + 2 + must_show > inner.height {
+        sprite_lines(&half_size(rows), locked)
+    } else {
+        sprite_lines(rows, locked)
+    };
+    lines.splice(0..0, std::iter::repeat_n(Line::raw(""), sprite.len() + 2));
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block), area);
     f.render_widget(Paragraph::new(sprite.into_iter().map(Line::centered).collect::<Vec<_>>()), Rect { y: inner.y + 1, height: inner.height.saturating_sub(1), ..inner });
 }
@@ -1379,7 +1392,7 @@ fn draw_lobby(f: &mut Frame, app: &App) {
     let mascot_x = (title.width / 2).saturating_sub(22 + 17);
     if title.width >= 80 {
         let area = Rect::new(title.x + mascot_x, title.y, 16, title.height);
-        f.render_widget(Paragraph::new(sprite_lines(&sprites::mascot_at(anim_ms()).rows, false)), area);
+        f.render_widget(Paragraph::new(sprite_lines(&half_size(&sprites::mascot_at(anim_ms()).rows), false)), area);
     }
 
     let [list_area, info_area] = if narrow {

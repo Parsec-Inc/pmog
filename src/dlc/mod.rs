@@ -118,7 +118,7 @@ pub struct UseFx {
 /// Glyph and brightness (0..1) for one blank cell of the screen, or nothing.
 pub type Paint = fn(&crate::ui::consume::Cell) -> Option<(&'static str, f64)>;
 
-/// Embedded sprite: PNG strip, Aseprite JSON and a unique cache name.
+/// Embedded sprite: PNG strip, frame JSON and a unique cache name.
 pub type SpriteAsset = (&'static [u8], &'static [u8], &'static str);
 
 /// The base interface every DLC implements. Only the identity methods are required; every hook

@@ -198,11 +198,15 @@ fn locked_item_sprite_is_grayscale() {
     let colors = |a: &App| {
         let mut terminal = Terminal::new(TestBackend::new(170, 42)).unwrap();
         terminal.draw(|f| ui::draw(f, a)).unwrap();
+        // Only the preview panel: the own portrait behind the shop also shows at its edges.
         terminal
             .backend()
             .buffer()
             .content()
             .iter()
+            .enumerate()
+            .filter(|(i, _)| (122..164).contains(&(i % 170)))
+            .map(|(_, c)| c)
             .filter(|c| c.symbol() == "▀" || c.symbol() == "▄")
             .map(|c| c.fg)
             .collect::<Vec<_>>()
